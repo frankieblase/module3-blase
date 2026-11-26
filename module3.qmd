@@ -167,10 +167,10 @@ carbon_window_coop <- crop(carbon_cog, ext(bbox[c("xmin", "xmax", "ymin", "ymax"
 carbon_coop <- project(carbon_window, richness, method = "average")
 names(carbon_coop) <- "carbon"
 plot(carbon_coop)
-#results in exactly the same map, the data is the same just coming from different cloud hosts
+#results in exactly the same map, the data is the same just coming from different cloud hosts, plots carbon intensity per pixel across europe
 ```
 
-## 4. NCP: the same recipe
+## 4. NCP: the same recipe (nature's contribution to people)
 
 NCP comes as a cloud-optimised GeoTIFF too, in the same Source Cooperative folder (`ncp/NCP_only_4326_cog.tif`, a score from 0 to 19 in lon/lat, about 2 km pixels). It is small enough that we do not need an overview. This is the carbon recipe again, so it is given: open lazily, crop, then `project()` onto the richness grid.
 
@@ -236,7 +236,7 @@ plot(grid)
 Each layer keeps its own units and legend.
 
 ::: {.callout-note title="Exercise"}
-Before running anything: if you had to pick 30% of Europe, where would you protect? Write down a guess for each layer, then compare with the optimizer below.
+Before running anything: if you had to pick 30% of Europe, where would you protect? Write down a guess for each layer, then compare with the optimizer below. the northern parts of the scandinavian countries overlap in NCP and carbon intensity, and the eastern coast of the adriatic sea all seem to align across layers, so these areas may be a good place to start
 :::
 
 ::: {.callout-tip title="Stuck or offline?"}
@@ -277,6 +277,7 @@ We set the problem up in `prioritizr` the way you would describe it in words: *c
 # Every cell costs the same for now, so "cost" just counts cells.
 uniform_cost <- ifel(is.na(grid[["richness"]]), NA, 1)
 names(uniform_cost) <- "cost"
+plot(grid[["richness"]])
 
 # BUDGET
 # 30% of the total cost = 30% of the land cells. This is the most we may protect.
@@ -315,7 +316,7 @@ richness_01 <- stretch(grid[["richness"]], minv = 0, maxv = 1)
 # Only the features change: two layers stacked with c(). Cost, budget, objective,
 # decisions and solver are exactly as before.
 p_richness_carbon <- problem(uniform_cost, features = c(richness_01, carbon_01)) |>
-  add_max_wtd_sum_objective(budget = budget_cells) |>   # now maximises richness + carbon, each counting equally
+  add_max_utility_objective(budget = budget_cells) |>   # now maximises richness + carbon, each counting equally
   add_binary_decisions() |>
   add_default_solver(gap = 0, verbose = FALSE)
 
@@ -351,7 +352,7 @@ make_problem <- function(richness = 0, carbon = 0, ncp = 0, population = 0,
   features <- stretch(grid[[names(weights)]], minv = 0, maxv = 1)
 
   p <- problem(cost, features = features) |>
-    add_max_wtd_sum_objective(budget = budget * global(cost, "sum", na.rm = TRUE)[[1]]) |>
+    add_max_utility_objective(budget = budget * global(cost, "sum", na.rm = TRUE)[[1]]) |>
     add_feature_weights(unname(weights)) |>
     add_binary_decisions() |>
     add_default_solver(gap = 0, verbose = FALSE)
@@ -371,7 +372,7 @@ Two functions rather than one: `make_problem()` builds the problem and `make_pla
 plans <- list(
   "1. richness"    = make_plan(richness = 1),
   "2. carbon"      = make_plan(carbon = 1),
-  "3. NCP"         = make_plan(ncp = 1),
+  "3. NCP"         = make_plan(ncp = 3),
   "4. all three"   = make_plan(richness = 1, carbon = 1, ncp = 1)
 )
 ```
@@ -414,7 +415,7 @@ share_held <- function(sol, layer) {
 
 summary_table <- lapply(plans, \(sol) {
   tibble::tibble(
-    share_of_land = global(sol, "mean", na.rm = TRUE)[[1]],
+   share_of_land = global(sol, "mean", na.rm = TRUE)[[1]],
     richness_held = share_held(sol, "richness"),
     carbon_held   = share_held(sol, "carbon"),
     ncp_held      = share_held(sol, "ncp")
@@ -428,11 +429,20 @@ summary_table |> mutate(across(-plan, ~ round(.x, 2)))
 
 ::: {.callout-note title="Tasks"}
 1.  Look at Plan 4, which gives every layer the same weight. Does it hold about the same share of richness, carbon and NCP? Why not? (*Hint:* compare how the three layers are distributed; the plots above are a start, and so is the note on rescaling.) Which layer is a 30% budget most and least efficient for?
-2.  In Plan 4, change the weights (try `richness = 3`, then `ncp = 3`). Which layer moves the map most? Was that what you expected?
-3.  Change `budget` to 0.1 and 0.5. Is the gain from protecting more land steady or does it flatten out?
-4.  Swap `data/Amphibians_RWR_2025.tif` in as the richness layer (same grid, same crop and mask code). It upweights small-range species. How do Plans 1 and 4 change?
-5.  Invent a planning group (a national park agency, the farmers' union, a tourism board). Choose its weights, write one sentence on why, run `make_plan()`, and add it to the table.
-6.  Compare rescaling choices for the all-three plan: (a) raw values, (b) 0-1 as above, (c) each layer divided by its Europe-wide total. Build each version of `features` yourself, solve, and compare the share of each layer held and how many cells differ. Which layer wins under each? Which would you defend to a planning group, and why?
+
+    1.  it places much less emphasis on eastern europe, which is heavily emphasized by the richness layer. NCP and layer 4 seem to be the most aligned spatially
+
+    In Plan 4, change the weights (try `richness = 3`, then `ncp = 3`). Which layer moves the map most? Was that what you expected?
+
+    1.  I think that changing the NCP weight changed the map the most, when the value was changed to 3, the NCP and all three plans were incredibly similar
+
+2.  Change `budget` to 0.1 and 0.5. Is the gain from protecting more land steady or does it flatten out?
+
+3.  Swap `data/Amphibians_RWR_2025.tif` in as the richness layer (same grid, same crop and mask code). It upweights small-range species. How do Plans 1 and 4 change?
+
+4.  Invent a planning group (a national park agency, the farmers' union, a tourism board). Choose its weights, write one sentence on why, run `make_plan()`, and add it to the table.
+
+5.  Compare rescaling choices for the all-three plan: (a) raw values, (b) 0-1 as above, (c) each layer divided by its Europe-wide total. Build each version of `features` yourself, solve, and compare the share of each layer held and how many cells differ. Which layer wins under each? Which would you defend to a planning group, and why?
 :::
 
 # Exercise: how many people?
